@@ -1,13 +1,15 @@
-# Hopcast native SDKs 0.7.0 — public API reference
+# Hopcast native SDKs 0.7.2 — public API reference
 
-*iOS `HopcastKit` 0.7.0 · Android SDK 0.6.0 · Watch Together and the SDK key kill
-switch are iOS 0.7.0 additions: see § 10 and § 11.
+*iOS `HopcastKit` 0.7.2 · Android SDK 0.7.2 · Watch Together and the SDK key kill
+switch (0.7.x, both platforms) are documented here for iOS: see § 10 and § 11 (Android: see the Android SDK
+documentation). 0.7.2 changes no declaration; it changes how files are sent to a neighbor that is not connected
+yet (§ 3.1, § 3.3).
 Integration guide (iOS): [README](../README.md#3-integration-guide). Migrating from iOS 0.4.1:
 [README § 4](../README.md#4-migrating-from-041).*
 
 ## 0. Contract
 
-- **Stable.** Every public name listed here is the 0.7.0 API (iOS; Android 0.6.0). Patch releases (0.7.x) only add; they never rename,
+- **Stable.** Every public name listed here is the 0.7.x API (iOS 0.7.2; Android 0.7.2). Patch releases (0.7.x) only add; they never rename,
   remove or change the meaning of an entry.
 - **No break from the previous public releases** (iOS 0.4.1, Android 0.5.2): every public declaration of those
   releases still exists with the same signature. Deprecations and behaviour changes: § 9.
@@ -79,7 +81,7 @@ the migration notes (§ 9).
 |---|---|---|
 | Neighbor list (full snapshot) | `DeviceDiscoveryListener.onNeighborsChanged(_:)` via `setDeviceDiscoveryListener(_:)` | `DeviceDiscoveryListener.onNeighborsChanged(neighbors)` |
 | Neighbor | `struct Neighbor { endpointId, displayName }` | `data class Neighbor(endpointId, displayName)` |
-| Connect | `inviteNeighbors(endpointIds:)`, `acceptInvitation(endpointId:)`, `rejectInvitation(endpointId:)` | `inviteNeighbors(…)`, `acceptInvitation(…)`, `rejectInvitation(…)` |
+| Connect (optional before sending since 0.7.2, § 3.3) | `inviteNeighbors(endpointIds:)`, `acceptInvitation(endpointId:)`, `rejectInvitation(endpointId:)` | `inviteNeighbors(…)`, `acceptInvitation(…)`, `rejectInvitation(…)` |
 | Connection events | `ConnectionListener` (`onIncomingConnectionRequest`, `onConnectionStateChanged`), `setConnectionListener(_:tag:)` | same |
 | Connected right now | `connectedPeers: [Neighbor]` (**new**) | `connectedPeers: List<Neighbor>` |
 | Capabilities of a peer | `peerInfo(endpointId:) -> PeerInfo?` | `peerInfo(endpointId): PeerInfo?` |
@@ -155,7 +157,7 @@ The form used in exchange reports and handoffs is the Swift case name on both pl
 | Android ↔ Android (API 29+) | Bluetooth LE (Wi-Fi when a channel is open) | Wi-Fi Direct (Wi-Fi Aware as fallback), negotiated over Bluetooth, no user dialog |
 | iPhone ↔ Android | Bluetooth LE | **none**: refused up front (`tooLargeForBluetooth`) |
 
-One neighbor per phone whatever the number of links. A 0.6.0 phone sees neither a 0.4.1 iPhone
+One neighbor per phone whatever the number of links. A 0.6.0+ phone sees neither a 0.4.1 iPhone
 (MultipeerConnectivity) nor a 0.5.2 Android phone (Nearby): see § 9 and the
 [iOS migration notes](../README.md#4-migrating-from-041).
 
@@ -169,7 +171,8 @@ One neighbor per phone whatever the number of links. A 0.6.0 phone sees neither 
 | Bluetooth only, total ≤ `maxFileBytes` | Bluetooth | `started`, invitation and files over Bluetooth |
 | Bluetooth only, total > `maxFileBytes`, `canUpgradeToWifi` | Bluetooth | `started`, **waits for Wi-Fi**: the peer is woken over Bluetooth (receiver: `onPendingPayload`), the sender gets `onOutgoingPendingPayload` (state stays `invited`), the invitation leaves over Wi-Fi when the channel opens (≤ 10 min; `connectionTimeout` / `CONNECTION_TIMEOUT` at expiry) |
 | Bluetooth only, total > `maxFileBytes`, not `canUpgradeToWifi` (iPhone ↔ Android) | Bluetooth | **`refused(tooLargeForBluetooth)` / `Refused(TOO_LARGE_FOR_BLUETOOTH)`**: no transfer, no event. One such recipient refuses the whole send |
-| Not connected | `false` | `refused(noConnectedRecipient)` |
+| Discovered, not connected | `false` | **0.7.2+**: `started`; the SDK connects to it and the send leaves once it is linked (≤ 25 s, else `failed` + `transferFailed(connectionTimeout)` / `CONNECTION_TIMEOUT` for that recipient). Before 0.7.2: `refused(noConnectedRecipient)` |
+| Neither connected nor discovered | `false` | `refused(noConnectedRecipient)` / `Refused(NO_CONNECTED_RECIPIENT)` when no recipient of the call is connected or discovered |
 
 `total` is the sum of all files of the call. The app reads `peerInfo(endpointId).maxFileBytes` and
 `canUpgradeToWifi` **before** sending to decide (e.g. recompress an image under the cap for an Android peer, or
@@ -193,6 +196,15 @@ the send waits for Wi-Fi keeps its chance until expiry (`connectionTimeout`).
   (`finished`, `transferFailed(reason)`, `cancelled`), per recipient.
 - `refused(reason)` / `Refused(reason)`: nothing was created, nothing left the device, **no event follows**.
 - `sendFiles` returns `nil` / `null` on any refusal, except `tooLargeForBluetooth` (§ 3.2).
+- **Since 0.7.2** (iOS and Android), sending to a neighbor that is discovered but not connected no longer
+  refuses with `noConnectedRecipient`: the SDK connects to it itself (as `inviteNeighbors` does), the call
+  returns `started`, and the invitation leaves for all recipients at once when every not-yet-linked recipient is
+  linked, at most 25 s later (connected recipients of the same call wait as well). A recipient still not linked
+  then gets `failed` + `transferFailed(connectionTimeout)`; the others are served. On iOS, the `tooLargeForBluetooth`
+  check of such a recipient happens once it is linked (failure event for that recipient, not a refusal); Android
+  refuses up front when it already knows the peer's state, otherwise it decides once linked the same way.
+  `noConnectedRecipient` now means that none of the ids is connected or discovered. There is no need to call
+  `inviteNeighbors` before sending; it stays available, e.g. to open links ahead of time for `sendBytes`.
 
 ### 3.4 `cancelTransfer`
 
@@ -310,7 +322,7 @@ liveness timeout.
   during a send always gets `failed` + `transferFailed(peerDisconnected)`. Other recipients of a
   multi-recipient send continue.
 
-## 10. Watch Together (iOS `HopcastKit` 0.7.0)
+## 10. Watch Together (iOS `HopcastKit` 0.7.0+)
 
 Nearby devices watch **one media in sync**. One device **hosts** a local file or an HTTP(S) stream; nearby
 devices get an **invitation**, **join**, open a local playback URL in the app's own player and follow the shared
@@ -554,11 +566,12 @@ participant: `partsHeld`, `bufferedAhead`, `position`, `isPlaying`, `driftMs`, `
 
 - Media data moves between devices only over fast local links; a device reachable only over Bluetooth gets
   playback control but no media.
-- Mixed iPhone / Android sessions: each platform needs one device with server access to the media or a
-  same-platform device that holds it.
+- Mixed iPhone / Android sessions (iOS 0.7.x with Android SDK 0.7.2): iPhones and Android phones share playback
+  control; for the media, each platform needs one device with server access to it or a same-platform device that
+  holds it.
 - One session per device at a time. Sources: a local file, or an HTTP(S) origin that honours byte ranges.
 
-## 11. SDK key kill switch (iOS `HopcastKit` 0.7.0)
+## 11. SDK key kill switch (iOS `HopcastKit` 0.7.0+)
 
 When the backend revokes the SDK key embedded in a build, the SDK shuts down for good: every public API becomes
 a silent no-op, its credentials are purged, the local reporting queue is kept and the app is notified once.

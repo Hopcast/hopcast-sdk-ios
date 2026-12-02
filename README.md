@@ -6,9 +6,25 @@ servers. The SDK picks the link by itself: **Bluetooth LE** for discovery, wake-
 messages and small files, and **peer-to-peer Wi-Fi** (Network.framework / AWDL) for large
 files between iPhones. It keeps working **in the background, with the screen locked and
 after iOS terminated your app**, and talks to Android phones running the Hopcast Android
-SDK 0.6.0. iOS 0.7.0 adds **Watch Together**: nearby devices watch one media in sync. On top of this device-to-device layer, an optional **online mode** lets the
+SDK 0.7.2. **Watch Together** (since 0.7.0) lets nearby devices watch one media in sync, iPhones and Android
+phones together. On top of this device-to-device layer, an optional **online mode** lets the
 Hopcast cloud match devices that *have* a content with devices that *need* it, and
 trigger the transfer automatically. Every exchange is reported to your Hopcast dashboard.
+
+**What's new in 0.7.2**
+
+- **Sending to a nearby device that is not connected yet now works.** `trySendFiles` / `sendFiles` used to
+  refuse with `.noConnectedRecipient` when the recipient came from the discovery list but no link was open. The
+  SDK now connects to it itself, the call returns `.started(transferId)` and the transfer starts once the link
+  is up (at most 25 s; a recipient still not linked then fails alone with `transferFailed(.connectionTimeout)`).
+  `.noConnectedRecipient` now means that no recipient is connected or discovered. **Calling `inviteNeighbors`
+  before sending is no longer needed.**
+- **Watch Together fixes** (prepared as 0.7.1, never published separately): more stable leadership when some
+  phones are only in range of other guests, fewer false "host lost", paused devices show the same frame, play
+  and seek start everywhere at the same moment, lower memory and network use.
+- **Works with Android SDK 0.7.2**, which also supports Watch Together: iPhones and Android phones can share a
+  session.
+- **The API is unchanged**, no new `Info.plist` key. See [CHANGELOG.md](CHANGELOG.md).
 
 **What's new in 0.7.0**
 
@@ -244,7 +260,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, PendingPayloadListener
     }
 
     func onNeighborsChanged(_ neighbors: [Neighbor]) {
-        HopcastSDK.inviteNeighbors(endpointIds: neighbors.map(\.endpointId))
+        // Show `neighbors` in your UI. No need to connect before sending: trySendFiles
+        // connects to a discovered neighbor itself (0.7.2+).
     }
 
     /// Receiver: a large payload waits for Wi-Fi (also on a background Bluetooth wake).
@@ -272,7 +289,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, PendingPayloadListener
             let cap = HopcastSDK.peerInfo(endpointId: peer.endpointId)?.maxFileBytes ?? 262_144
             print("shrink below \(cap) bytes")
         case .refused(let reason):
-            print("not sent: \(reason)")               // notReady, sourceUnreadable, noConnectedRecipient
+            print("not sent: \(reason)")               // notReady, sourceUnreadable, noConnectedRecipient (not discovered)
         @unknown default:
             break                                      // binary framework: required in Swift 6 mode
         }
@@ -314,8 +331,8 @@ Notes:
 
 | Peer | Discovery, messages, files ≤ cap | Larger files |
 |---|---|---|
-| iPhone (0.6.0) | Bluetooth LE, or Wi-Fi when a channel is open | Peer-to-peer Wi-Fi (Network.framework / AWDL, TLS-PSK): the send **waits for Wi-Fi** (`onOutgoingPendingPayload`); the peer is woken over Bluetooth and the file leaves when the Wi-Fi channel opens (≤ 10 min) |
-| Android (0.6.0) | Bluetooth LE | **Refused** with `tooLargeForBluetooth`: there is no Wi-Fi between iPhone and Android |
+| iPhone (0.6.0+) | Bluetooth LE, or Wi-Fi when a channel is open | Peer-to-peer Wi-Fi (Network.framework / AWDL, TLS-PSK): the send **waits for Wi-Fi** (`onOutgoingPendingPayload`); the peer is woken over Bluetooth and the file leaves when the Wi-Fi channel opens (≤ 10 min) |
+| Android (0.6.0+) | Bluetooth LE | **Refused** with `tooLargeForBluetooth`: there is no Wi-Fi between iPhone and Android |
 
 Before sending, `peerInfo(endpointId:)` tells your app what will happen:
 
@@ -359,8 +376,10 @@ reachable). There is one neighbor per phone, whatever the number of links:
 func onNeighborsChanged(_ neighbors: [Neighbor]) { }   // neighbor.endpointId, neighbor.displayName
 ```
 
-**Connection.** Connect to a discovered neighbor (both sides get callbacks through
-`ConnectionListener`, registered with `setConnectionListener(_:tag:)`):
+**Connection.** Sending files does not require connecting first (see *Send files* below).
+To open a link ahead of time (e.g. before `sendBytes`), connect to a discovered neighbor
+(both sides get callbacks through `ConnectionListener`, registered with
+`setConnectionListener(_:tag:)`):
 
 ```swift
 HopcastSDK.inviteNeighbors(endpointIds: [neighbor.endpointId])
@@ -383,14 +402,20 @@ let accepted = HopcastSDK.sendBytes(endpointIds: [endpointId], bytes: Data("hell
 
 `sendBytes` returns `false` when the payload is too big or no recipient is connected.
 
-**Send files** to one or more connected neighbors with `trySendFiles` (see the example in
-3.3). The total of all files of the call is compared with each recipient's
-`maxFileBytes`; one recipient that would refuse with `tooLargeForBluetooth` refuses the
-whole send. `.started(transferId:)` means the outcome (`finished`,
-`transferFailed(reason:)` or `cancelled`) arrives per recipient through the
-`TransferListener`; `.refused(reason)` means nothing was created and no event follows.
-The legacy `sendFiles(endpointIds:files:metadata:)` still exists and returns the transfer
-id or `nil`.
+**Send files** to one or more discovered or connected neighbors with `trySendFiles` (see
+the example in 3.3). Since 0.7.2 a recipient that is discovered but not connected is
+connected by the SDK itself: the call returns `.started(transferId:)` and the invitation
+leaves once every such recipient is linked (at most 25 s; a recipient still not linked
+then fails alone with `transferFailed(reason: .connectionTimeout)`, the others are
+served). `.refused(.noConnectedRecipient)` means that none of the recipients is connected
+or discovered. The total of all files of the call is compared with each linked
+recipient's `maxFileBytes`; one recipient that would refuse with `tooLargeForBluetooth`
+refuses the whole send (for a recipient not linked yet, this check happens once it is
+linked, as a `transferFailed(reason: .tooLargeForBluetooth)` for that recipient).
+`.started(transferId:)` means the outcome (`finished`, `transferFailed(reason:)` or
+`cancelled`) arrives per recipient through the `TransferListener`; `.refused(reason)`
+means nothing was created and no event follows. The legacy
+`sendFiles(endpointIds:files:metadata:)` still exists and returns the transfer id or `nil`.
 
 **Receive files.** The receiver gets a transfer invitation (unless
 `setAutoAcceptTransfers(true)`):
@@ -570,6 +595,10 @@ Watch Together is **opt-in** and needs no new `Info.plist` key.
   led, it hands the lead over at once). `session.end()` stops playback for everyone and can be called by any
   participant; the others end with `.ended(.endedBy(participantId:name:))`, e.g. "Léa stopped playback". Offer
   both actions in your UI.
+- **iPhone and Android together.** Android SDK 0.7.2 also supports Watch Together, so iPhones and Android
+  phones can join the same session and control playback. Media data moves only over fast local links, and there
+  is no Wi-Fi link between iPhone and Android: each platform needs one device with server access to the media or
+  a same-platform device that holds it (otherwise its state becomes `.needsServerOrSamePlatformPeer`; playback control still works).
 - **Several sessions nearby.** `WatchTogether.invitations` lists every nearby session in discovery order; show
   them all (a list when there are several). `WatchTogetherInvitation.participantCount` gives the number of
   devices in each (`nil` when unknown).
@@ -620,7 +649,7 @@ Full guide with complete AVPlayer and VLCKit adapters, server streams and dashbo
 
 ## 4. Migrating from 0.4.1
 
-1. Bump the package to `from: "0.6.0"`. No public declaration of 0.4.1 was removed or
+1. Bump the package to `from: "0.7.2"`. No public declaration of 0.4.1 was removed or
    changed.
 2. **Add the five `Info.plist` entries of [3.1](#31-infoplist-mandatory-checked-by-build).**
    0.4.1 only needed the local network ones; 0.6.0 refuses to start its engine without
@@ -675,13 +704,17 @@ Full reference: [docs/API.md](docs/API.md).
   `HopcastSDK.isProvisioned` (see 3.2). The release binary does not log: rely on these
   two properties and on the listener callbacks.
 - **Devices don't see each other** — both apps must use the same `serviceId`, and
-  Bluetooth must be on and allowed (Settings → Privacy & Security → Bluetooth). A 0.6.0
-  phone does not see a 0.4.1 phone (see section 4). Transfers require physical devices,
+  Bluetooth must be on and allowed (Settings → Privacy & Security → Bluetooth). A 0.6.0+
+  iPhone does not see a 0.4.1 iPhone (see section 4), nor an Android phone running an
+  Android SDK older than 0.6.0. Transfers require physical devices,
   not simulators.
 - **Nothing happens after the user swiped the app away** — expected: iOS does not
   relaunch a force-quit app for Bluetooth until the user opens it again.
 - **Events are missed after a background relaunch** — the SDK must be built and the
   listeners registered in `didFinishLaunchingWithOptions`, on every launch (3.3).
+- **A send to a discovered neighbor fails with `connectionTimeout`** — the SDK could not
+  open a link with it within 25 s (out of range, app force-quit, Bluetooth off). Before
+  0.7.2, such a send was refused with `.noConnectedRecipient` instead.
 - **Large files to an Android phone are refused** — expected (`tooLargeForBluetooth`):
   there is no Wi-Fi between iPhone and Android. Shrink the file below
   `peerInfo(endpointId:)?.maxFileBytes` or do not send it.

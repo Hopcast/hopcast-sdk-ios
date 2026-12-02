@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.7.2 — 2026-12-03
+
+Bug fix release. **The API is unchanged** (no declaration added, removed or changed) and no new `Info.plist` key
+is needed; one behaviour change in sending. Also ships the Watch Together fixes prepared as 0.7.1, which was never
+published separately.
+
+### Sending to a nearby device that is not connected yet
+
+- **`trySendFiles` / `sendFiles` now connect to the recipient themselves.** They used to refuse with
+  `.noConnectedRecipient` (apps showed "recipient unreachable") when the recipient came from the discovery list
+  but no link was open. The SDK now connects to such a recipient (as `inviteNeighbors` does), the call returns
+  `.started(transferId)`, and the transfer starts once the link is up.
+- **At most 25 s.** A recipient still not linked after 25 s fails alone with `.failed` +
+  `transferFailed(reason: .connectionTimeout)`; the other recipients are served. In a send mixing connected and
+  not-yet-linked recipients, the invitation leaves for all of them together, so connected recipients may wait up
+  to 25 s.
+- **`.noConnectedRecipient` now means that none of the recipients is connected or discovered.**
+- **Calling `inviteNeighbors` before sending is no longer needed.** It stays available, e.g. to open links ahead
+  of time for `sendBytes`.
+- For a recipient that is not linked yet, the "too large for Bluetooth" check happens once it is linked: that
+  recipient then fails with `transferFailed(reason: .tooLargeForBluetooth)` instead of the send being refused.
+- Same behaviour as Android SDK 0.7.2.
+
+### Watch Together
+
+- More stable leadership when some phones are only in range of other guests: they stay in sync, keep control of
+  playback and no longer report the leading device as lost or take the lead over.
+- A guest joining through another participant no longer briefly reports the leading device as lost.
+- A phone that was out of range for a while and comes back now follows the group instead of taking the whole
+  group over.
+- Fewer false "host lost" reports with an unsteady connection, and none while the media keeps flowing from the
+  leading device over a busy connection.
+- Two devices that both took the lead converge on one, with every participant following it; playback controls
+  keep working during the switch, and "Stop for everyone" always reaches everyone.
+- A host that crashed or walked away leaves the participant list (and the participant count of the invitation),
+  and newcomers are served by the remaining devices.
+- Paused devices show the same frame; play and seek start on every device at the same moment.
+- A play, pause or seek issued once is applied once, even when it reaches the leading device twice.
+- A device no longer reports that it needs a server while a nearby device of the same platform is about to send
+  it the media.
+- Lower memory and network use when a guest asks repeatedly for the same parts of the media; parts a guest no
+  longer needs are no longer sent.
+- Devices sharing a server stream split the download again before their fast connection is up.
+- Buffering while paused is no longer reported as a playback stall; participants' statistics survive a change of
+  leading device.
+
+### Compatibility
+
+- Compatible with 0.7.0 and 0.6.x devices. The Watch Together improvements apply fully when the devices involved
+  run iOS 0.7.2 or Android 0.7.2.
+- Android SDK 0.7.2 also supports Watch Together: iPhones and Android phones can share a session (each platform
+  needs one device with server access to the media or a same-platform device that holds it, as in 0.7.0).
+
 ## 0.7.0 — 2026-11-26
 
 ### Highlights
