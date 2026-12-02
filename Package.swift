@@ -10,8 +10,8 @@ let package = Package(
     targets: [
         .binaryTarget(
             name: "HopcastKit",
-            url: "https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.7.0/HopcastKit.xcframework.zip",
-            checksum: "8fcf9a595840eb820c297d5260f0dcb12d1fa58f9fbe2cf4e45d8c62caa7b702"
+            url: "https://github.com/Hopcast/hopcast-sdk-ios/releases/download/0.7.2/HopcastKit.xcframework.zip",
+            checksum: "c05db4f9444cc107160d25db6ebe40613898dc094d1f469e9a6c2b276b0ac6f7"
         )
     ]
 )
